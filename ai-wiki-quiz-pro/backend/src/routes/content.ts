@@ -1,0 +1,13 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import multer from 'multer';
+import pdfParse from 'pdf-parse';
+import Content from '../models/Content.js';
+import auth, { AuthedRequest } from './middleware.js';
+const router=Router();
+const upload=multer({ dest:'uploads/', limits:{ fileSize:(Number(process.env.MAX_UPLOAD_MB||5)*1024*1024) } });
+const contentSchema=z.object({ title:z.string().min(1), body:z.string().min(30) });
+router.post('/', auth, async (req:AuthedRequest,res)=>{ const parsed=contentSchema.safeParse(req.body); if(!parsed.success) return res.status(400).json({error:parsed.error.flatten()}); const doc=await Content.create({ ...parsed.data, owner:req.userId }); res.status(201).json({ id: doc._id }); });
+router.post('/upload', auth, upload.single('file'), async (req:AuthedRequest,res)=>{ if(!req.file) return res.status(400).json({error:'No file'}); const title=req.body.title || req.file.originalname; let text=''; if(req.file.mimetype==='application/pdf'){ const fs=await import('fs/promises'); const data = await pdfParse(await fs.readFile(req.file.path)); text = data.text || ''; } else { const fs=await import('fs/promises'); const buf=await fs.readFile(req.file.path); text=buf.toString('utf-8'); } if(text.trim().length<30) return res.status(400).json({error:'Not enough text extracted'}); const doc=await Content.create({ title, body:text, owner:req.userId }); res.status(201).json({ id: doc._id }); });
+router.get('/', auth, async (req:AuthedRequest,res)=>{ const list=await Content.find({owner:req.userId}).sort({createdAt:-1}).select('_id title createdAt'); res.json(list); });
+export default router;
